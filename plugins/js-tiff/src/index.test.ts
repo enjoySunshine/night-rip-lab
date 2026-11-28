@@ -29,4 +29,53 @@ describe("TIFF", () => {
     // eslint-disable-next-line no-control-regex
     expect(buffer.toString()).toMatch(/^MM\u0000*\u0000/);
   });
+
+  test("keeps the alpha channel through a round trip", async () => {
+    const image = jimp.fromBitmap({
+      width: 2,
+      height: 1,
+      data: [0xff000080, 0x00ff0080],
+    });
+
+    const roundTripped = await jimp.read(
+      await image.getBuffer("image/tiff")
+    );
+
+    expect(roundTripped.getPixelColor(0, 0)).toBe(0xff000080);
+    expect(roundTripped.getPixelColor(1, 0)).toBe(0x00ff0080);
+  });
+
+  test("keeps every pixel and its alpha on a multi-row round trip", async () => {
+    const pixels = [
+      0xff000080, 0x00ff0080,
+      0x0000ff40, 0xffff00c0,
+      0x112233ff, 0x44556600,
+    ];
+    const image = jimp.fromBitmap({ width: 2, height: 3, data: pixels });
+
+    const roundTripped = await jimp.read(
+      await image.getBuffer("image/tiff")
+    );
+
+    for (let y = 0; y < 3; y++) {
+      for (let x = 0; x < 2; x++) {
+        expect(roundTripped.getPixelColor(x, y)).toBe(pixels[y * 2 + x]);
+      }
+    }
+  });
+
+  test("does not flatten an opaque image into transparency", async () => {
+    const image = jimp.fromBitmap({
+      width: 2,
+      height: 1,
+      data: [0xff0000ff, 0x00ff00ff],
+    });
+
+    const roundTripped = await jimp.read(
+      await image.getBuffer("image/tiff")
+    );
+
+    expect(roundTripped.getPixelColor(0, 0)).toBe(0xff0000ff);
+    expect(roundTripped.getPixelColor(1, 0)).toBe(0x00ff00ff);
+  });
 });

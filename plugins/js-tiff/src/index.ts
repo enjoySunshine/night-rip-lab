@@ -20,6 +20,8 @@ function getDimensionValue(dimension: number | Uint8Array | TiffTag) {
 export default function tiff() {
   return {
     mime: "image/tiff",
+    // TIFF is encoded as 4-sample RGBA (8 bits/sample), so it keeps alpha
+    hasAlpha: true,
     encode: (bitmap) => {
       const tiff = utif.encodeImage(bitmap.data, bitmap.width, bitmap.height);
       return Buffer.from(tiff);

@@ -35,29 +35,44 @@ export interface DecodeBmpOptions {
 }
 
 function encode(image: Bitmap, options: EncodeOptions = {}) {
+  // Work on a copy: reordering channels in place would mutate the caller's
+  // in-memory bitmap and corrupt every export that runs afterwards.
+  const data = Buffer.from(image.data);
+
   scan(
-    { bitmap: image },
+    { bitmap: { data, width: image.width, height: image.height } },
     0,
     0,
     image.width,
     image.height,
     function (_, __, index) {
-      const red = image.data[index + 0]!;
-      const green = image.data[index + 1]!;
-      const blue = image.data[index + 2]!;
-      const alpha = image.data[index + 3]!;
+      const red = data[index + 0]!;
+      const green = data[index + 1]!;
+      const blue = data[index + 2]!;
+      const alpha = data[index + 3]!;
 
-      image.data[index + 0] = alpha;
-      image.data[index + 1] = blue;
-      image.data[index + 2] = green;
-      image.data[index + 3] = red;
+      // 32-bit BGRA so the alpha channel is stored instead of being dropped
+      data[index + 0] = alpha;
+      data[index + 1] = blue;
+      data[index + 2] = green;
+      data[index + 3] = red;
     }
   );
 
-  return BMP.encode({ ...image, ...options }).data;
+  return BMP.encode({
+    ...image,
+    ...options,
+    bitPP: 32,
+    data,
+  }).data;
 }
 
 function decode(data: Buffer, options?: DecodeBmpOptions) {
+  // A negative header height marks a top-down bitmap; positive is bottom-up.
+  const headerHeight = data.readInt32LE(22);
+  const bottomUp = headerHeight >= 0;
+  const bitPP = data.readUInt16LE(28);
+
   const result = BMP.decode(data, options);
 
   scan(
@@ -79,12 +94,31 @@ function decode(data: Buffer, options?: DecodeBmpOptions) {
     }
   );
 
+  // bmp-ts always reports alpha as opaque. For 32-bit files, recover the real
+  // alpha byte straight from the file (pixel data starts at the offset stored
+  // in the header; rows are bottom-up unless the header height is negative).
+  if (bitPP === 32) {
+    const pixelOffset = data.readUInt32LE(10);
+
+    for (let y = 0; y < result.height; y++) {
+      const fileRow = bottomUp ? result.height - 1 - y : y;
+
+      for (let x = 0; x < result.width; x++) {
+        const fileIndex = pixelOffset + (fileRow * result.width + x) * 4;
+        const rgbaIndex = (y * result.width + x) * 4;
+
+        result.data[rgbaIndex + 3] = data[fileIndex + 3]!;
+      }
+    }
+  }
+
   return result as Bitmap;
 }
 
 export function msBmp() {
   return {
     mime: "image/x-ms-bmp",
+    hasAlpha: true,
     encode,
     decode,
   } satisfies Format<"image/x-ms-bmp">;
@@ -93,6 +127,7 @@ export function msBmp() {
 export default function bmp() {
   return {
     mime: "image/bmp",
+    hasAlpha: true,
     encode,
     decode,
   } satisfies Format<"image/bmp">;
